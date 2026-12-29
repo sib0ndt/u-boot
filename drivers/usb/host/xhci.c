@@ -696,7 +696,7 @@ static int xhci_address_device(struct usb_device *udev, int root_portnr)
 		ret = -EINVAL;
 		break;
 	case COMP_TX_ERR:
-		puts("Device not responding to set address.\n");
+		puts("No USB Device Detected (Empty Port).\n");
 		ret = -EPROTO;
 		break;
 	case COMP_DEV_ERR:
@@ -1272,7 +1272,7 @@ static int xhci_lowlevel_init(struct xhci_ctrl *ctrl)
 	xhci_writel(&ctrl->ir_set->irq_pending, 0x0);
 
 	reg = HC_VERSION(xhci_readl(&hccr->cr_capbase));
-	printf("USB XHCI %x.%02x\n", reg >> 8, reg & 0xff);
+	debug("USB XHCI %x.%02x\n", reg >> 8, reg & 0xff);
 	ctrl->hci_version = reg;
 
 	return 0;

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/ {
+	aliases {
+		mmc0 = &emmc;
+		mmc1 = &sdio;
+		mmc2 = &sd;
+	};
+
+	soc@0 {
+		emmc: emmc@98012000 {
+			compatible = "Realtek,rtk1295-emmc";
+			reg = <0x98012000 0xa00>;
+			status = "okay";
+			bus-width = <8>;
+			non-removable;
+			disable-wp;
+			cap-mmc-highspeed;
+			/*
+			 * Conservative SDR boot for warm-reset compatibility with
+			 * older LK firmware. Linux uses its own DT and retunes MMC.
+			 */
+			max-frequency = <52000000>;
+			emmc_tuning_addr = <0x9a0e00>;
+			phase_tuning = <0x00 0x01>;
+			reference_phase = <0x01 0x09 0x00 0x00>;
+			dqs_tuning = <0x01>;
+			u-boot,dm-pre-reloc;
+		};
+
+		sd: sdmmc@98010400 {
+			compatible = "Realtek,rtk1295-sdmmc";
+			reg = <0x98010400 0x200>;
+			status = "okay";
+			bus-width = <4>;
+			u-boot,dm-pre-reloc;
+		};
+
+		sdio: sdio@98010c00 {
+			compatible = "Realtek,rtk1295-sdio";
+			reg = <0x98010c00 0x200>;
+			status = "okay";
+			bus-width = <4>;
+			non-removable;
+			u-boot,dm-pre-reloc;
+		};
+	};
+};
+
+&emmc {
+	u-boot,dm-pre-reloc;
+};
+
+&sd {
+	u-boot,dm-pre-reloc;
+};
+
+&sdio {
+	u-boot,dm-pre-reloc;
+};

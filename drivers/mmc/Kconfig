@@ -622,6 +622,32 @@ config MMC_SDHCI_CV1800B
 
 	  If unsure, say N.
 
+config MMC_SDHCI_RTK
+	bool "Realtek RTD1295/RTD1619 SDIO support"
+	depends on MMC_SDHCI
+	depends on DM_MMC
+	help
+	  Support for the SDHCI (SDIO) controller found on Realtek
+	  RTD1295/RTD1395/RTD1619 SoCs. This is typically used for
+	  WiFi SDIO modules connected to the SDIO slot.
+
+config MMC_RTK_EMMC
+	bool "Realtek RTD1295/RTD1619 eMMC support"
+	depends on DM_MMC
+	select MMC_WRITE
+	select SUPPORT_EMMC_BOOT
+	help
+	  Support for the eMMC controller found on Realtek
+	  RTD1295/RTD1395/RTD1619 SoCs (base 0x98012000), HS200/HS400.
+
+config MMC_RTK_SDMMC
+	bool "Realtek RTD1295/RTD1619 SD/MMC card reader support"
+	depends on DM_MMC
+	select MMC_UHS_SUPPORT
+	help
+	  Support for the SD/MMC card reader controller found on
+	  Realtek RTD1295/RTD1395/RTD1619 SoCs (base 0x98010400).
+
 config MMC_SDHCI_AM654
 	bool "SDHCI Controller on TI's Am654 devices"
 	depends on ARCH_K3

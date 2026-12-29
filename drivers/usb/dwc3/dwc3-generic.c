@@ -137,7 +137,11 @@ static int dwc3_generic_probe(struct udevice *dev,
 		reset_deassert_bulk(&glue->resets);
 
 	priv->base = map_physmem(plat->base, DWC3_OTG_REGS_END, MAP_NOCACHE);
-	dwc3->regs = priv->base + DWC3_GLOBALS_REGS_START;
+	if (device_is_compatible(dev->parent, "realtek,rtd-dwc3") ||
+	    device_is_compatible(dev->parent, "realtek,rtd1619-dwc3"))
+		dwc3->regs = priv->base + 0x8100;
+	else
+		dwc3->regs = priv->base + DWC3_GLOBALS_REGS_START;
 
 	rc =  dwc3_init(dwc3);
 	if (rc) {
@@ -740,6 +744,29 @@ int dwc3_glue_remove(struct udevice *dev)
 	return 0;
 }
 
+static void dwc3_rtk_glue_configure(struct udevice *dev, int index,
+				    enum usb_dr_mode mode)
+{
+	struct dwc3_glue_data *glue = dev_get_plat(dev);
+	void __iomem *regs = map_physmem(glue->regs, glue->size, MAP_NOCACHE);
+
+	if (!regs)
+		return;
+
+	/* TXHSVM_EN */
+	setbits_le32(regs + 0x8, BIT(3));
+
+	/* DESC_R2W_MULTI_DISABLE */
+	setbits_le32(regs + 0x0, BIT(9));
+
+	/* Set phy Dp/Dm initial state to host mode */
+	clrsetbits_le32(regs + 0x70, 0x707, 0x606);
+}
+
+static const struct dwc3_glue_ops rtk_ops = {
+	.glue_configure = dwc3_rtk_glue_configure,
+};
+
 static const struct udevice_id dwc3_glue_ids[] = {
 	{ .compatible = "xlnx,zynqmp-dwc3" },
 	{ .compatible = "xlnx,versal-dwc3" },
@@ -760,6 +787,8 @@ static const struct udevice_id dwc3_glue_ids[] = {
 	{ .compatible = "intel,tangier-dwc3" },
 	{ .compatible = "samsung,exynos7870-dwusb3" },
 	{ .compatible = "samsung,exynos850-dwusb3" },
+	{ .compatible = "realtek,rtd-dwc3", .data = (ulong)&rtk_ops },
+	{ .compatible = "realtek,rtd1619-dwc3", .data = (ulong)&rtk_ops },
 	{ }
 };
 

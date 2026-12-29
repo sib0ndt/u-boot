@@ -54,6 +54,9 @@ obj-$(CONFIG_NEXELL_DWMMC) += nexell_dw_mmc.o
 
 # SDHCI
 obj-$(CONFIG_MMC_SDHCI)			+= sdhci.o
+obj-$(CONFIG_MMC_SDHCI_RTK)		+= rtk_sdhci.o
+obj-$(CONFIG_MMC_RTK_EMMC)		+= rtk_emmc.o rtk_emmc_rtd161x.o
+obj-$(CONFIG_MMC_RTK_SDMMC)		+= rtksdmmc.o rtk_sd.o
 obj-$(CONFIG_MMC_SDHCI_ASPEED)		+= aspeed_sdhci.o
 obj-$(CONFIG_MMC_SDHCI_ATMEL)		+= atmel_sdhci.o
 obj-$(CONFIG_MMC_SDHCI_BCM2835)		+= bcm2835_sdhci.o

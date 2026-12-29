@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: (GPL-2.0-or-later OR BSD-2-Clause)
+/dts-v1/;
+#include "rtd1619.dtsi"
+
+/ {
+	compatible = "realtek,x1-prime-c", "realtek,rtd1619";
+	model = "X1 Prime C";
+
+	memory@2e000 {
+		device_type = "memory";
+		reg = <0x2e000 0x7ffd2000>; /* boot ROM to 2 GiB */
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200 earlycon=uart8250,mmio32,0x98007800 net.ifnames=0 loglevel=8 ignore_loglevel rw root=LABEL=ROOTFS rootwait";
+		stdout-path = "serial0:115200n8";
+	};
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &emmc;
+		mmc1 = &sdmmc;
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&usb0 {
+    status = "okay";
+};
+
+&usb0_dwc3 {
+    dr_mode = "host";
+    phys = <&usb2phy0>;
+    phy-names = "usb2-phy";
+};
+
+&usb0 {
+    status = "okay";
+};
+
+&usb1 {
+    compatible = "realtek,rtd1619-dwc3", "realtek,rtd-dwc3";
+    status = "okay";
+    usb@98029000 {
+        maximum-speed = "high-speed";
+        phys = <&usb2phy1>;
+        phy-names = "usb2-phy";
+        snps,dis_u2_susphy_quirk;
+        snps,dis-u1-entry-quirk;
+        snps,dis-u2-entry-quirk;
+    };
+};
+
+&usb2 {
+    compatible = "realtek,rtd1619-dwc3", "realtek,rtd-dwc3";
+    status = "okay";
+    usb@98050000 {
+        maximum-speed = "super-speed";
+        phys = <&usb2phy2>, <&usb3phy2>;
+        phy-names = "usb2-phy", "usb3-phy";
+        snps,dis_u2_susphy_quirk;
+        snps,dis_u3_susphy_quirk;
+        snps,dis-u1-entry-quirk;
+        snps,dis-u2-entry-quirk;
+    };
+};
+
+/ {
+	soc@0 {
+		sdmmc@98010400 {
+			compatible = "Realtek,rtk1295-sdmmc";
+			gpios = <&rtk_iso_gpio 30 0>, <&rtk_iso_gpio 34 0>, <&rtk_iso_gpio 35 0>;
+			reg = <0x98000000 0x400>, <0x98010400 0x200>, <0x9801a000 0x400>, <0x9804f000 0x40>, <0x98010a00 0x40>, <0x98007000 0x200>;
+			interrupts = <0 44 4>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&sdcard_pins_low>;
+			clocks = <0x1d 0x2e 0x1d 0x33>;
+			clock-names = "sd", "sd_ip";
+			resets = <0x1d 0x102>;
+			status = "okay";
+		};
+
+		sdio@98010a00 {
+			compatible = "Realtek,rtk1295-sdio";
+			gpios = <&rtk_iso_gpio 27 0>;
+			reg = <0x98010c00 0x200>, <0x98000000 0x200000>;
+			interrupts = <0 45 4>;
+			pinctrl-names = "default";
+			clocks = <0x1d 0x32 0x1d 0x2f>;
+			clock-names = "sdio", "sdio_ip";
+			resets = <0x1d 0x106>;
+			status = "okay";
+		};
+	};
+};
+

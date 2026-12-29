@@ -246,7 +246,7 @@ static int prepare_ring(struct xhci_ctrl *ctrl, struct xhci_ring *ep_ring,
 		puts("WARN waiting for error on ep to be cleared\n");
 		return -EINVAL;
 	case EP_STATE_HALTED:
-		puts("WARN endpoint is halted\n");
+		debug("WARN endpoint is halted\n");
 		return -EINVAL;
 	case EP_STATE_STOPPED:
 	case EP_STATE_RUNNING:
@@ -506,7 +506,7 @@ union xhci_trb *xhci_wait_for_event(struct xhci_ctrl *ctrl, trb_type expected)
  * Send reset endpoint command for given endpoint. This recovers from a
  * halted endpoint (e.g. due to a stall error).
  */
-static void reset_ep(struct usb_device *udev, int ep_index)
+void reset_ep(struct usb_device *udev, int ep_index)
 {
 	struct xhci_ctrl *ctrl = xhci_get_ctrl(udev);
 	struct xhci_ring *ring =  ctrl->devs[udev->slot_id]->eps[ep_index].ring;
@@ -514,7 +514,7 @@ static void reset_ep(struct usb_device *udev, int ep_index)
 	u64 addr;
 	u32 field;
 
-	printf("Resetting EP %d...\n", ep_index);
+	debug("Resetting EP %d...\n", ep_index);
 	xhci_queue_command(ctrl, 0, udev->slot_id, ep_index, TRB_RESET_EP);
 	event = xhci_wait_for_event(ctrl, TRB_COMPLETION);
 	if (!event)
@@ -540,8 +540,6 @@ static void reset_ep(struct usb_device *udev, int ep_index)
  * TRBs by setting the xHC's dequeue pointer to our enqueue pointer. The next
  * xhci_bulk_tx/xhci_ctrl_tx on this enpoint will add new transfers there and
  * ring the doorbell, causing this endpoint to start working again.
- * (Careful: This will BUG() when there was no transfer in progress. Shouldn't
- * happen in practice for current uses and is too complicated to fix right now.)
  */
 static void abort_td(struct usb_device *udev, int ep_index)
 {
@@ -562,9 +560,13 @@ static void abort_td(struct usb_device *udev, int ep_index)
 	type = TRB_FIELD_TO_TYPE(le32_to_cpu(event->event_cmd.flags));
 	if (type == TRB_TRANSFER) {
 		field = le32_to_cpu(event->trans_event.flags);
-		BUG_ON(TRB_TO_SLOT_ID(field) != udev->slot_id);
-		BUG_ON(TRB_TO_EP_INDEX(field) != ep_index);
-		BUG_ON(GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len != COMP_STOP)));
+		if (TRB_TO_SLOT_ID(field) != udev->slot_id ||
+		    TRB_TO_EP_INDEX(field) != ep_index ||
+		    GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len)) != COMP_STOP) {
+			printf("abort_td: unexpected TRB_TRANSFER event (slot %d ep %d comp %d)\n",
+			       TRB_TO_SLOT_ID(field), TRB_TO_EP_INDEX(field),
+			       GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len)));
+		}
 		xhci_acknowledge_event(ctrl);
 
 		event = xhci_wait_for_event(ctrl, TRB_COMPLETION);
@@ -572,14 +574,25 @@ static void abort_td(struct usb_device *udev, int ep_index)
 			return;
 		type = TRB_FIELD_TO_TYPE(le32_to_cpu(event->event_cmd.flags));
 
+	} else if (type == TRB_COMPLETION) {
+		/* xHC skipped the transfer event, endpoint was likely already
+		 * halted. This is normal for some xHCI implementations. */
+		debug("abort_td: got TRB_COMPLETION directly (no TRB_TRANSFER)\n");
 	} else {
-		printf("abort_td: Expected a TRB_TRANSFER TRB first\n");
+		printf("abort_td: unexpected event type %d, skipping\n", type);
+		xhci_acknowledge_event(ctrl);
+		return;
 	}
 
 	comp = GET_COMP_CODE(le32_to_cpu(event->event_cmd.status));
-	BUG_ON(type != TRB_COMPLETION ||
-		TRB_TO_SLOT_ID(le32_to_cpu(event->event_cmd.flags)) != udev->slot_id ||
-		(comp != COMP_SUCCESS && comp != COMP_CTX_STATE));
+	if (type != TRB_COMPLETION ||
+	    TRB_TO_SLOT_ID(le32_to_cpu(event->event_cmd.flags)) != udev->slot_id ||
+	    (comp != COMP_SUCCESS && comp != COMP_CTX_STATE)) {
+		printf("abort_td: stop ep command failed (type %d, comp %d)\n",
+		       type, comp);
+		xhci_acknowledge_event(ctrl);
+		return;
+	}
 	xhci_acknowledge_event(ctrl);
 	addr = xhci_trb_virt_to_dma(ring->enq_seg, ring->enqueue) |
 		ring->cycle_state;
@@ -588,8 +601,11 @@ static void abort_td(struct usb_device *udev, int ep_index)
 	if (!event)
 		return;
 
-	BUG_ON(TRB_TO_SLOT_ID(le32_to_cpu(event->event_cmd.flags)) != udev->slot_id ||
-	       GET_COMP_CODE(le32_to_cpu(event->event_cmd.status)) != COMP_SUCCESS);
+	if (TRB_TO_SLOT_ID(le32_to_cpu(event->event_cmd.flags)) != udev->slot_id ||
+	    GET_COMP_CODE(le32_to_cpu(event->event_cmd.status)) != COMP_SUCCESS) {
+		printf("abort_td: set deq command failed (comp %d)\n",
+		       GET_COMP_CODE(le32_to_cpu(event->event_cmd.status)));
+	}
 	xhci_acknowledge_event(ctrl);
 }
 

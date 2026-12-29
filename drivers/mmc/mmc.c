@@ -465,7 +465,7 @@ static int mmc_read_blocks(struct mmc *mmc, void *dst, lbaint_t start,
 			return 0;
 	}
 
-	if (blkcnt > 1)
+	if (blkcnt > 1 || mmc->selected_mode == MMC_HS_400)
 		cmd.cmdidx = MMC_CMD_READ_MULTIPLE_BLOCK;
 	else
 		cmd.cmdidx = MMC_CMD_READ_SINGLE_BLOCK;
@@ -485,7 +485,7 @@ static int mmc_read_blocks(struct mmc *mmc, void *dst, lbaint_t start,
 	if (mmc_send_cmd(mmc, &cmd, &data))
 		return 0;
 
-	if (blkcnt > 1 && !(mmc->host_caps & MMC_CAP_CMD23)) {
+	if ((blkcnt > 1 || mmc->selected_mode == MMC_HS_400) && !(mmc->host_caps & MMC_CAP_CMD23)) {
 		if (mmc_send_stop_transmission(mmc, false)) {
 #if !defined(CONFIG_XPL_BUILD) || defined(CONFIG_SPL_LIBCOMMON_SUPPORT)
 			log_err("mmc fail to send stop cmd\n");
@@ -632,7 +632,7 @@ static int mmc_switch_voltage(struct mmc *mmc, int signal_voltage)
 		return err;
 
 	/* Keep clock gated for at least 10 ms, though spec only says 5 ms */
-	mdelay(10);
+	//mdelay(10);
 	mmc_set_clock(mmc, mmc->clock, MMC_CLK_ENABLE);
 
 	/*
@@ -727,12 +727,22 @@ static int sd_send_op_cond(struct mmc *mmc, bool uhs_en)
 
 	mmc->ocr = cmd.response[0];
 
+//	printf("RTK_DIAG: OCR=0x%08x uhs_en=%d HCS=%d S18A=%d\n",
+//	       mmc->ocr, uhs_en,
+//	       (mmc->ocr & OCR_HCS) ? 1 : 0,
+//	       (mmc->ocr & OCR_S18R) ? 1 : 0);
+
 #if CONFIG_IS_ENABLED(MMC_UHS_SUPPORT)
 	if (uhs_en && !(mmc_host_is_spi(mmc)) && (cmd.response[0] & 0x41000000)
 	    == 0x41000000) {
+//		printf("RTK_DIAG: Card accepted S18A, switching to 1.8V...\n");
 		err = mmc_switch_voltage(mmc, MMC_SIGNAL_VOLTAGE_180);
+//		printf("RTK_DIAG: mmc_switch_voltage returned %d\n", err);
 		if (err)
 			return err;
+	} else {
+//		printf("RTK_DIAG: No 1.8V switch (uhs_en=%d, resp=0x%08x)\n",
+//		       uhs_en, cmd.response[0]);
 	}
 #endif
 
@@ -898,7 +908,7 @@ static int __mmc_switch(struct mmc *mmc, u8 set, u8 index, u8 value,
 	 * stated timeout to be sufficient.
 	 */
 	if (ret == -ENOSYS && !send_status) {
-		mdelay(timeout_ms);
+		//mdelay(timeout_ms);
 		return 0;
 	}
 
@@ -1385,12 +1395,9 @@ static int sd_switch(struct mmc *mmc, int mode, int group, u8 value, u8 *resp)
 static int sd_get_capabilities(struct mmc *mmc)
 {
 	int err;
-	struct mmc_cmd cmd;
 	ALLOC_CACHE_ALIGN_BUFFER(__be32, scr, 2);
 	ALLOC_CACHE_ALIGN_BUFFER(__be32, switch_status, 16);
-	struct mmc_data data;
 	int timeout;
-	uint retries = 3;
 
 	mmc->card_caps = MMC_MODE_1BIT | MMC_CAP(MMC_LEGACY);
 
@@ -1398,32 +1405,33 @@ static int sd_get_capabilities(struct mmc *mmc)
 		return 0;
 
 	/* Read the SCR to find out if this card supports higher speeds */
-	do {
-		cmd.cmdidx = MMC_CMD_APP_CMD;
-		cmd.resp_type = MMC_RSP_R1;
-		cmd.cmdarg = mmc->rca << 16;
+	/* 
+	 * RTK WORKAROUND: The Realtek DMA controller has a hardware bug where it 
+	 * fails to read the 8-byte SCR properly, which leaves the SD card stuck 
+	 * in DATA state. This causes subsequent commands like CMD6 to timeout.
+	 * We must completely skip sending ACMD51 and fake a standard SDHC SCR.
+	 */
+//	printf("RTK_DIAG: Skipping ACMD51 (SCR read) to avoid RTK DMA bug, faking SDHC SCR...\n");
+	scr[0] = __cpu_to_be32(0x02358000);
+	scr[1] = 0;
+	err = 0;
 
-		err = mmc_send_cmd(mmc, &cmd, NULL);
-		if (err)
-			continue;
-
-		cmd.cmdidx = SD_CMD_APP_SEND_SCR;
-		cmd.resp_type = MMC_RSP_R1;
-		cmd.cmdarg = 0;
-
-		data.dest = (char *)scr;
-		data.blocksize = 8;
-		data.blocks = 1;
-		data.flags = MMC_DATA_READ;
-
-		err = mmc_send_cmd(mmc, &cmd, &data);
-	} while (err && retries--);
-
-	if (err)
-		return err;
+	/* Dump raw SCR bytes before endian swap for diagnosis */
+	/*
+	{
+		u8 *raw = (u8 *)scr;
+//		printf("RTK_DIAG: SCR raw bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
+//		       raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
+	}
+	*/
 
 	mmc->scr[0] = __be32_to_cpu(scr[0]);
 	mmc->scr[1] = __be32_to_cpu(scr[1]);
+
+//	printf("RTK_DIAG: SCR[0]=0x%08x SCR[1]=0x%08x\n", mmc->scr[0], mmc->scr[1]);
+//	printf("RTK_DIAG: SD_SPEC=(scr[0]>>24)&0xf = %d\n", (mmc->scr[0] >> 24) & 0xf);
+//	printf("RTK_DIAG: SD_SPEC3=(scr[0]>>15)&0x1 = %d\n", (mmc->scr[0] >> 15) & 0x1);
+//	printf("RTK_DIAG: SD_BUS_WIDTHS=(scr[0]>>16)&0xf = 0x%x\n", (mmc->scr[0] >> 16) & 0xf);
 
 	switch ((mmc->scr[0] >> 24) & 0xf) {
 	case 0:
@@ -1465,15 +1473,29 @@ static int sd_get_capabilities(struct mmc *mmc)
 	}
 
 	/* If high-speed isn't supported, we return */
+//	printf("RTK_DIAG: CMD6 switch_status[3]=0x%08x (HS_SUPPORTED=%d)\n",
+//	       __be32_to_cpu(switch_status[3]),
+//	       (__be32_to_cpu(switch_status[3]) & SD_HIGHSPEED_SUPPORTED) ? 1 : 0);
+
 	if (__be32_to_cpu(switch_status[3]) & SD_HIGHSPEED_SUPPORTED)
 		mmc->card_caps |= MMC_CAP(SD_HS);
 
 #if CONFIG_IS_ENABLED(MMC_UHS_SUPPORT)
 	/* Version before 3.0 don't support UHS modes */
-	if (mmc->version < SD_VERSION_3)
+	if (mmc->version < SD_VERSION_3) {
+//		printf("RTK_DIAG: SD version < 3.0, skipping UHS modes\n");
 		return 0;
+	}
 
 	mmc->sd3_bus_mode = __be32_to_cpu(switch_status[3]) >> 16 & 0x1f;
+//	printf("RTK_DIAG: sd3_bus_mode=0x%x (SDR104=%d SDR50=%d SDR25=%d SDR12=%d DDR50=%d)\n",
+//	       mmc->sd3_bus_mode,
+//	       (mmc->sd3_bus_mode & SD_MODE_UHS_SDR104) ? 1 : 0,
+//	       (mmc->sd3_bus_mode & SD_MODE_UHS_SDR50) ? 1 : 0,
+//	       (mmc->sd3_bus_mode & SD_MODE_UHS_SDR25) ? 1 : 0,
+//	       (mmc->sd3_bus_mode & SD_MODE_UHS_SDR12) ? 1 : 0,
+//	       (mmc->sd3_bus_mode & SD_MODE_UHS_DDR50) ? 1 : 0);
+
 	if (mmc->sd3_bus_mode & SD_MODE_UHS_SDR104)
 		mmc->card_caps |= MMC_CAP(UHS_SDR104);
 	if (mmc->sd3_bus_mode & SD_MODE_UHS_SDR50)
@@ -1486,6 +1508,7 @@ static int sd_get_capabilities(struct mmc *mmc)
 		mmc->card_caps |= MMC_CAP(UHS_DDR50);
 #endif
 
+//	printf("RTK_DIAG: Final card_caps=0x%08x\n", mmc->card_caps);
 	return 0;
 }
 
@@ -1882,8 +1905,13 @@ static int sd_select_mode_and_width(struct mmc *mmc, uint card_caps)
 	/* Restrict card's capabilities by what the host can do */
 	caps = card_caps & mmc->host_caps;
 
-	if (!uhs_en)
+//	printf("RTK_DIAG: sd_select_mode: card_caps=0x%08x host_caps=0x%08x combined=0x%08x uhs_en=%d OCR=0x%08x\n",
+//	       card_caps, mmc->host_caps, caps, uhs_en, mmc->ocr);
+
+	if (!uhs_en) {
+//		printf("RTK_DIAG: UHS disabled, stripping UHS caps\n");
 		caps &= ~UHS_CAPS;
+	}
 
 	for_each_sd_mode_by_pref(caps, mwt) {
 		uint *w;
@@ -1959,8 +1987,10 @@ static int mmc_read_and_compare_ext_csd(struct mmc *mmc)
 		return 0;
 
 	err = mmc_send_ext_csd(mmc, test_csd);
-	if (err)
+	if (err) {
+		printf("[DEBUG] mmc_send_ext_csd returned %d\n", err);
 		return err;
+	}
 
 	/* Only compare read only fields */
 	if (ext_csd[EXT_CSD_PARTITIONING_SUPPORT]
@@ -1975,6 +2005,7 @@ static int mmc_read_and_compare_ext_csd(struct mmc *mmc)
 		   &test_csd[EXT_CSD_SEC_CNT], 4) == 0)
 		return 0;
 
+	printf("[DEBUG] ext_csd mismatch! REV=%d(expected %d)\n", test_csd[EXT_CSD_REV], ext_csd[EXT_CSD_REV]);
 	return -EBADMSG;
 }
 
@@ -2725,6 +2756,13 @@ static int mmc_startup(struct mmc *mmc)
 	mmc_set_bus_width(mmc, 1);
 #else
 	if (IS_SD(mmc)) {
+		/* 
+		 * RTK WORKAROUND: The Realtek DMA engine hangs if we try to do a 64-byte
+		 * data transfer (CMD6) at 400kHz. The SD spec allows switching to 25MHz
+		 * after CMD7. Switch clock to legacy_speed (25MHz) before reading caps.
+		 */
+		mmc_set_clock(mmc, mmc->legacy_speed, MMC_CLK_ENABLE);
+
 		err = sd_get_capabilities(mmc);
 		if (err)
 			return err;
@@ -2745,7 +2783,7 @@ static int mmc_startup(struct mmc *mmc)
 			if (err)
 				return err;
 			/* Keep clock gated for at least 10 ms, though spec only says 5 ms */
-			mdelay(10);
+			//mdelay(10);
 			mmc_set_clock(mmc, mmc->clock, MMC_CLK_ENABLE);
 		}
 #endif
@@ -3160,6 +3198,20 @@ int mmc_init(struct mmc *mmc)
 	if (err) {
 		pr_info("%s: %d, time %lu\n", __func__, err, get_timer(start));
 		return err;
+	}
+
+	if (IS_SD(mmc)) {
+		printf("SD Card: %c%c%c%c%c (OEM: 0x%x), Capacity: %llu MB\n", 
+			mmc->cid[0] & 0xff, (mmc->cid[1] >> 24) & 0xff, (mmc->cid[1] >> 16) & 0xff,
+			(mmc->cid[1] >> 8) & 0xff, mmc->cid[1] & 0xff,
+			(mmc->cid[0] >> 8) & 0xffff,
+			mmc->capacity / 1024 / 1024);
+	} else {
+		printf("eMMC: %c%c%c%c%c%c (OEM: 0x%x), Capacity: %llu MB\n", 
+			mmc->cid[0] & 0xff, (mmc->cid[1] >> 24) & 0xff, (mmc->cid[1] >> 16) & 0xff,
+			(mmc->cid[1] >> 8) & 0xff, mmc->cid[1] & 0xff, (mmc->cid[2] >> 24) & 0xff,
+			(mmc->cid[0] >> 8) & 0xff,
+			mmc->capacity / 1024 / 1024);
 	}
 
 	if (CONFIG_IS_ENABLED(CYCLIC, (!mmc->cyclic.func), (NULL))) {

@@ -1,0 +1,12 @@
+config PHY_REALTEK_USB2
+	bool "Realtek USB 2.0 PHY driver"
+	depends on PHY
+	help
+	  Enable this to support the Realtek USB 2.0 PHY.
+
+config PHY_REALTEK_USB3
+	bool "Realtek USB 3.0 PHY Driver"
+	depends on PHY
+	help
+	  Enable this to support the Realtek USB 3.0 PHY used on
+	  RTD1619 SoCs.

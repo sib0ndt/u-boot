@@ -30,12 +30,29 @@ __weak void reset_misc(void)
 {
 }
 
+void reset_cpu(void)
+{
+}
+
 int do_reset(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
 	puts ("resetting ...\n");
 	flush();
 
 	disable_interrupts();
+
+	volatile unsigned int *wdt_cr = (volatile unsigned int *)0x9801b5b0;
+	volatile unsigned int *wdt_tr = (volatile unsigned int *)0x9801b5b4;
+	volatile unsigned int *wdt_ov = (volatile unsigned int *)0x9801b5bc;
+
+	printf("Bypassing PSCI/MCP... Using Hardware Watchdog Reset!\n");
+	*wdt_ov = 100;
+	*wdt_tr = 1;
+	*wdt_cr = (*wdt_cr & ~0xff) | 0xff;
+
+	while (1) {
+		asm volatile("wfi");
+	}
 
 	reset_misc();
 	reset_cpu();

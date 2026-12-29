@@ -1,3 +1,4 @@
+#define DEBUG
 // SPDX-License-Identifier: GPL-2.0+
 /*
  * (C) Copyright 2001
@@ -21,6 +22,8 @@
 #include <asm/unaligned.h>
 #include <part.h>
 #include <usb.h>
+#include <linux/delay.h>
+#include <asm/io.h>
 
 #ifdef CONFIG_USB_STORAGE
 static int usb_stor_curr_dev = -1; /* current device */
@@ -560,8 +563,17 @@ static int do_usbboot(struct cmd_tbl *cmdtp, int flag, int argc,
 }
 #endif /* CONFIG_USB_STORAGE */
 
+extern void rtk_iso_power_on_silent(void);
+extern void rtk_usb_power_off_silent(void);
+extern void rtk_usb_clock_off_silent(void);
+
+#ifdef CONFIG_DM_USB
+static void usb_show_info(struct usb_device *udev);
+#endif
+
 static void do_usb_start(void)
 {
+
 	bootstage_mark_name(BOOTSTAGE_ID_USB_START, "usb_start");
 
 	if (usb_init() < 0)
@@ -572,6 +584,23 @@ static void do_usb_start(void)
 	/* try to recognize storage devices immediately */
 	usb_stor_curr_dev = usb_stor_scan(1);
 # endif
+
+	// printf("\n");
+#ifdef CONFIG_DM_USB
+	// usb_for_each_root_dev(usb_show_info);
+#else
+	{
+		struct usb_device *udev_tmp;
+		int d;
+		for (d = 0; d < USB_MAX_DEVICE; d++) {
+			udev_tmp = usb_get_dev_index(d);
+			if (udev_tmp == NULL)
+				break;
+			// usb_display_desc(udev_tmp);
+			// usb_display_config(udev_tmp);
+		}
+	}
+#endif
 }
 
 #ifdef CONFIG_DM_USB
@@ -596,6 +625,125 @@ static void usb_show_info(struct usb_device *udev)
 }
 #endif
 
+static int do_usb_modeswitch(int argc, char *const argv[]);
+
+/******************************************************************************
+ * usb modeswitch command
+ */
+static int do_usb_modeswitch(int argc, char *const argv[])
+{
+#ifdef CONFIG_DM_USB
+	struct usb_device *udev = NULL;
+	struct udevice *bus;
+	struct udevice *dev;
+	struct uclass *uc;
+	unsigned int pipe;
+	int ep_out = -1;
+	int i, ii;
+	int actual_length;
+	struct usb_interface *ifdesc;
+	struct usb_endpoint_descriptor *epdesc;
+	bool found = false;
+	
+	/* Magic CBW payload for Huawei */
+	ALLOC_CACHE_ALIGN_BUFFER(unsigned char, magic, 31);
+	unsigned char huawei_magic[31] = {
+		0x55, 0x53, 0x42, 0x43, 0x12, 0x34, 0x56, 0x78,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11,
+		0x06, 0x20, 0x00, 0x00, 0x01, 0x01, 0x00, 0x01,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+	};
+	memcpy(magic, huawei_magic, 31);
+
+	/* Scan all USB devices for Huawei 12d1:1f01 */
+	if (uclass_get(UCLASS_USB, &uc))
+		return 1;
+
+	uclass_foreach_dev(bus, uc) {
+		if (!device_active(bus))
+			continue;
+		for (device_find_first_child(bus, &dev);
+		     dev;
+		     device_find_next_child(&dev)) {
+			
+			if (!device_active(dev))
+				continue;
+			
+			udev = dev_get_parent_priv(dev);
+			if (udev && udev->descriptor.idVendor == 0x12d1 && udev->descriptor.idProduct == 0x1f01) {
+				found = true;
+				break;
+			}
+			/* Also check children of hubs */
+			if (device_get_uclass_id(dev) == UCLASS_USB_HUB) {
+				struct udevice *hub_child;
+				for (device_find_first_child(dev, &hub_child);
+				     hub_child;
+				     device_find_next_child(&hub_child)) {
+					if (!device_active(hub_child))
+						continue;
+					udev = dev_get_parent_priv(hub_child);
+					if (udev && udev->descriptor.idVendor == 0x12d1 && udev->descriptor.idProduct == 0x1f01) {
+						found = true;
+						break;
+					}
+				}
+			}
+			if (found) break;
+		}
+		if (found) break;
+	}
+
+	if (!found || !udev) {
+		if (argc > 0)
+			printf("Huawei modem (Vendor 0x12d1:0x1f01) not found!\n");
+		return 1;
+	}
+
+	printf("Found Huawei modem at Bus %d Dev %d. Finding endpoints...\n", 
+		udev->controller_dev->seq_, udev->devnum);
+
+	/* Find first Bulk OUT endpoint */
+	for (i = 0; i < udev->config.no_of_if; i++) {
+		ifdesc = &udev->config.if_desc[i];
+		for (ii = 0; ii < ifdesc->no_of_ep; ii++) {
+			epdesc = &ifdesc->ep_desc[ii];
+			if ((epdesc->bmAttributes & 0x03) == 0x02 && /* Bulk */
+			    !(epdesc->bEndpointAddress & 0x80)) {    /* OUT */
+				ep_out = epdesc->bEndpointAddress & 0x0f;
+				break;
+			}
+		}
+		if (ep_out != -1)
+			break;
+	}
+
+	if (ep_out == -1) {
+		printf("Could not find Bulk OUT endpoint on the modem.\n");
+		return 1;
+	}
+
+	printf("Sending Huawei modeswitch magic to EP OUT %d...\n", ep_out);
+	pipe = usb_sndbulkpipe(udev, ep_out);
+
+	/* Modem mungkin sedang stall (halted), jadi kita harus membersihkannya dulu! */
+	usb_clear_halt(udev, pipe);
+
+	if (usb_bulk_msg(udev, pipe, magic, 31, &actual_length, USB_CNTL_TIMEOUT) < 0) {
+		printf("Error sending modeswitch message.\n");
+		return 1;
+	}
+
+	printf("Modeswitch message sent successfully! %d bytes transferred.\n", actual_length);
+	printf("Please wait a few seconds and run 'usb reset' to see the new modem interfaces.\n");
+
+	return 0;
+#else
+	printf("Only supported with DM_USB\n");
+	return 1;
+#endif
+}
+
 /******************************************************************************
  * usb command intepreter
  */
@@ -608,9 +756,21 @@ static int do_usb(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 		return CMD_RET_USAGE;
 
 	if (strncmp(argv[1], "start", 5) == 0) {
-		if (usb_started)
-			return 0; /* Already started */
-		printf("starting USB...\n");
+		if (usb_started) {
+			debug("USB is already started, resetting driver...\n");
+			usb_stop(); /* Hanya stop driver di software, VBUS fisik tetap menyala */
+		} else {
+			debug("starting USB...\n");
+		}
+		
+		/* Matikan clock/PHY power saja tanpa mencabut VBUS */
+		writel(0x00000000, 0x98007FB0); /* ISO_USB_CTRL matikan */
+		mdelay(100);
+
+		/* Reset PHY Logic (TX/RX) via CRT Soft Reset */
+		rtk_iso_power_on_silent();
+		mdelay(1500); /* Wajib 1.5 detik untuk membangunkan USB engine Huawei dari mode SE0 (Disconnect)! */
+
 		do_usb_start();
 		return 0;
 	}
@@ -618,6 +778,15 @@ static int do_usb(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 	if (strncmp(argv[1], "reset", 5) == 0) {
 		printf("resetting USB...\n");
 		usb_stop();
+
+		/* HARD RESET: Matikan clock PHY total */
+		printf("Performing Realtek HW Hard Reset...\n");
+		writel(0x00000000, 0x98007FB0);
+		mdelay(100);
+		/* Hidupkan kembali listrik dan clock dari nol */
+		rtk_usb_clock_off_silent();
+		mdelay(1500);
+		rtk_iso_power_on_silent();
 		do_usb_start();
 		return 0;
 	}
@@ -628,9 +797,34 @@ static int do_usb(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 		usb_stop();
 		return 0;
 	}
+	
+	if (strncmp(argv[1], "ep", 2) == 0) {
+		struct usb_device *udev;
+		int ep_index;
+		
+		if (argc < 4) {
+			printf("Usage: usb ep <dev> <ep_index>\n");
+			return CMD_RET_USAGE;
+		}
+
+		udev = usb_find_device(dectoul(argv[2], NULL));
+		if (!udev) {
+			printf("Device %s not found\n", argv[2]);
+			return 1;
+		}
+		ep_index = dectoul(argv[3], NULL);
+		printf("Manually resetting EP %d for Device %d...\n", ep_index, udev->devnum);
+		
+		extern void reset_ep(struct usb_device *udev, int ep_index);
+		reset_ep(udev, ep_index);
+		return 0;
+	}
 	if (!usb_started) {
 		printf("USB is stopped. Please issue 'usb start' first.\n");
 		return 1;
+	}
+	if (strncmp(argv[1], "modeswitch", 10) == 0) {
+		return do_usb_modeswitch(argc, argv);
 	}
 	if (strncmp(argv[1], "tree", 4) == 0) {
 		puts("USB device tree:\n");
@@ -701,6 +895,7 @@ U_BOOT_CMD(
 	"usb stop [f] - stop USB [f]=force stop\n"
 	"usb tree - show USB device tree\n"
 	"usb info [dev] - show available USB devices\n"
+	"usb modeswitch - auto-detect and send Huawei modeswitch magic\n"
 	"usb test [dev] [port] [mode] - set USB 2.0 test mode\n"
 	"    (specify port 0 to indicate the device's upstream port)\n"
 	"    Available modes: J, K, S[E0_NAK], P[acket], F[orce_Enable]\n"

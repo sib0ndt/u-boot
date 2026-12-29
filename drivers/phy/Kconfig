@@ -350,6 +350,8 @@ source "drivers/phy/qcom/Kconfig"
 source "drivers/phy/renesas/Kconfig"
 source "drivers/phy/starfive/Kconfig"
 
+source "drivers/phy/realtek/Kconfig"
+
 config PHY_COMMON_PROPS
 	bool "Common PHY properties support"
 	help

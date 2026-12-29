@@ -610,6 +610,11 @@ static bool dwc3_core_is_valid(struct dwc3 *dwc)
 		dwc->revision = dwc3_readl(dwc->regs, DWC3_VER_NUMBER);
 		dwc->version_type = dwc3_readl(dwc->regs, DWC3_VER_TYPE);
 	} else {
+		/* Realtek RTD1619 DWC3 core returns 0x00000000 for GSNPSID but works fine. */
+		if (reg == 0x00000000) {
+			dwc->revision = 0x55330000;
+			return true;
+		}
 		return false;
 	}
 

@@ -2842,6 +2842,12 @@ config CMD_SMC
 	  Allows issuing Secure Monitor Calls (SMCs). Mostly useful for
 	  development and testing.
 
+config CMD_SMCTRACE
+	bool "Support the 'smc trace' command"
+	depends on ARM_SMCCC && CMD_SMC
+	help
+	  Add a 'smc trace' command to trace SMC calls.
+
 config HASH_VERIFY
 	bool "hash -v"
 	depends on CMD_HASH

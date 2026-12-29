@@ -14,6 +14,9 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
+volatile int rtk_fuzz_active = 0;
+volatile int rtk_fuzz_faulted = 0;
+
 int interrupt_init(void)
 {
 	enable_interrupts();
@@ -194,6 +197,12 @@ void do_bad_error(struct pt_regs *pt_regs)
  */
 void do_sync(struct pt_regs *pt_regs)
 {
+	if (rtk_fuzz_active) {
+		rtk_fuzz_faulted = 1;
+		pt_regs->elr += 4;
+		return;
+	}
+
 	if (CONFIG_IS_ENABLED(SEMIHOSTING_FALLBACK) &&
 	    smh_emulate_trap(pt_regs))
 		return;
@@ -238,6 +247,12 @@ void do_fiq(struct pt_regs *pt_regs)
  */
 void __weak do_error(struct pt_regs *pt_regs)
 {
+	if (rtk_fuzz_active) {
+		rtk_fuzz_faulted = 1;
+		pt_regs->elr += 4;
+		return;
+	}
+
 	efi_restore_gd();
 	printf("\"Error\" handler, esr 0x%08lx\n", pt_regs->esr);
 	show_regs(pt_regs);

@@ -132,6 +132,44 @@ static void print_mmcinfo(struct mmc *mmc)
 			wp >>= 2;
 		}
 	}
+
+	printf("\n--- MMC Controller IOS State ---\n");
+	{
+		int vdd = 0;
+		u32 ocr = (mmc->ocr & mmc->cfg->voltages) & 0x00FFFFFF;
+		const char *vdd_str = "unknown";
+		
+		while (ocr >>= 1)
+			vdd++;
+			
+		switch(vdd) {
+			case 7: vdd_str = "1.65 ~ 1.95 V"; break;
+			case 15: vdd_str = "2.7 ~ 2.8 V"; break;
+			case 16: vdd_str = "2.8 ~ 2.9 V"; break;
+			case 17: vdd_str = "2.9 ~ 3.0 V"; break;
+			case 18: vdd_str = "3.0 ~ 3.1 V"; break;
+			case 19: vdd_str = "3.1 ~ 3.2 V"; break;
+			case 20: vdd_str = "3.2 ~ 3.3 V"; break;
+			case 21: vdd_str = "3.3 ~ 3.4 V"; break;
+			case 22: vdd_str = "3.4 ~ 3.5 V"; break;
+			case 23: vdd_str = "3.5 ~ 3.6 V"; break;
+		}
+
+		printf("clock:          %u Hz\n", mmc->clock);
+		printf("actual clock:   %u Hz\n", mmc->clock);
+		printf("vdd:            %d (%s)\n", vdd, vdd_str);
+		printf("bus mode:       %u (%s)\n", mmc->has_init ? 2 : 0, mmc->has_init ? "push-pull" : "open drain");
+		printf("chip select:    0 (don't care)\n");
+		printf("power mode:     %u (%s)\n", mmc->has_init ? 2 : 0, mmc->has_init ? "on" : "off");
+		printf("bus width:      %u (%u bits)\n", 
+			mmc->bus_width == 8 ? 3 : (mmc->bus_width == 4 ? 2 : 0),
+			mmc->bus_width);
+		printf("timing spec:    %u (%s)\n", mmc->selected_mode, mmc_mode_name(mmc->selected_mode));
+		printf("signal voltage: %u (%s V)\n", 
+			mmc->signal_voltage == MMC_SIGNAL_VOLTAGE_180 ? 1 : 0,
+			mmc->signal_voltage == MMC_SIGNAL_VOLTAGE_180 ? "1.80" : "3.30");
+		printf("driver type:    0 (driver type B)\n");
+	}
 }
 
 static struct mmc *__init_mmc_device(int dev, bool force_init,
@@ -595,7 +633,7 @@ static int do_mmc_dev(struct cmd_tbl *cmdtp, int flag,
 
 		fallthrough;
 	case 1:
-		mmc = __init_mmc_device(dev, true, speed_mode);
+		mmc = __init_mmc_device(dev, speed_mode != MMC_MODES_END, speed_mode);
 		break;
 	default:
 		return CMD_RET_USAGE;

@@ -19,6 +19,7 @@
 #include <dm/lists.h>
 #include <dm/uclass-internal.h>
 #include <time.h>
+#include <linux/delay.h>
 
 static bool asynch_allowed;
 
@@ -244,7 +245,7 @@ static void _usb_scan_bus(void *arg)
 
 	ret = usb_scan_device(bus, 0, USB_SPEED_FULL, &dev);
 	if (ret)
-		printf("Scanning bus %s failed, error %d\n", bus->name, ret);
+		debug("Scanning bus %s failed, error %d\n", bus->name, ret);
 }
 
 static void remove_inactive_children(struct uclass *uc, struct udevice *bus)
@@ -312,7 +313,7 @@ static void _usb_init_bus(void *arg)
 	    IS_ENABLED(CONFIG_USB_ONBOARD_HUB)) {
 		ret = dm_scan_fdt_dev(bus);
 		if (ret) {
-			printf("Bus %s: USB device scan from fdt failed (%d)\n",
+			debug("Bus %s: USB device scan from fdt failed (%d)\n",
 			       bus->name, ret);
 			return;
 		}
@@ -320,12 +321,12 @@ static void _usb_init_bus(void *arg)
 
 	ret = device_probe(bus);
 	if (ret == -ENODEV) {	/* No such device. */
-		printf("Bus %s: Port not available.\n", bus->name);
+		debug("Bus %s: Port not available.\n", bus->name);
 		return;
 	}
 
 	if (ret) {		/* Other error. */
-		printf("Bus %s: probe failed, error %d\n", bus->name, ret);
+		debug("Bus %s: probe failed, error %d\n", bus->name, ret);
 		return;
 	}
 
@@ -360,11 +361,11 @@ static void usb_report_devices(struct uclass *uc)
 		if (!device_active(bus))
 			continue;
 		priv = dev_get_uclass_priv(bus);
-		printf("Bus %s: ", bus->name);
+		debug("Bus %s: ", bus->name);
 		if (priv->next_addr == 0)
-			printf("No USB Device found\n");
+			debug("No USB Device found\n");
 		else
-			printf("%d USB Device(s) found\n", priv->next_addr);
+			debug("%d USB Device(s) found\n", priv->next_addr);
 	}
 }
 
@@ -413,6 +414,15 @@ int usb_init(void)
 		run_threads();
 
 	usb_started = true;
+
+	/*
+	 * PENTING (Untuk Realtek RTD1619 & Modem Huawei):
+	 * Saat `usb_init_bus` memanggil probe() untuk xHCI/DWC3, driver akan
+	 * melakukan DWC3 core soft reset. Ini mereset sinyal D+/D- ke modem.
+	 * Modem butuh waktu 2 detik untuk boot kembali setelah reset ini.
+	 * Jika kita langsung scan, port akan gagal di-reset ("cannot reset port").
+	 */
+	//mdelay(2000);
 
 	/*
 	 * lowlevel init done, now scan the bus for devices i.e. search HUBs
@@ -464,7 +474,7 @@ int usb_init(void)
 
 	/* if we were not able to find at least one working bus, bail out */
 	if (controllers_initialized == 0)
-		printf("No USB controllers found\n");
+		debug("No USB controllers found\n");
 
 	debug("USB initialized in %ld ms\n",
 	      (timer_get_us() - t0) / 1000);
